@@ -55,15 +55,15 @@
   },
   "dependencies": {
     "@adonisjs/auth": "^10.1.1",
-    "@adonisjs/core": "^7.7.1",
+    "@adonisjs/core": "^7.7.2",
     "@adonisjs/limiter": "^3.1.0",
     "@adonisjs/lucid": "^22.5.1",
     "@adonisjs/session": "^8.4.0",
     "@adonisjs/shield": "^9.0.1",
     "@adonisjs/static": "^2.0.2",
-    "@aws-sdk/client-s3": "^3.1178.0",
+    "@aws-sdk/client-s3": "^3.1184.0",
     "@vinejs/vine": "^4.4.0",
-    "edge.js": "^6.5.1",
+    "edge.js": "^6.5.2",
     "luxon": "^3.7.2",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2"
