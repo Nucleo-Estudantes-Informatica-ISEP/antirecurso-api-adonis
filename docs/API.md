@@ -548,10 +548,13 @@ Upload grant contains id, target, maxSize (67108864), expires, url, headers (con
 #### `POST /notes/:id/view`
 
 - Side effect: increments `views`.
-- Response: `200 { url: string }`; direct `notes.url` when present, otherwise five-minute signed
-  same-origin signed URL.
-- Errors: `404` missing note/no file; `400` missing storage object; `503` storage not configured;
-  `500` upstream failure; `429` mutation limit.
+- Response: `200 { url: string }`; prefers a five-minute signed same-origin URL when `notes.upload_id`
+  resolves to an existing object in private storage (`distribution/notes/:upload_id`), while retaining
+  `notes.url` as external source provenance and falling back to `notes.url` when no private object
+  exists or storage is unconfigured.
+- Errors: `404` missing note/no file; `400` missing storage object (when `notes.url` is absent);
+  `503` storage not configured (when `notes.url` is absent); `500` upstream failure; `429` mutation
+  limit.
 
 ### Exams
 

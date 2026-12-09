@@ -62,3 +62,74 @@ Running revisions: API `a14a56d`, web `d9eb8b4`. Direct rollback to old dev Supa
 8. After retirement, web/API/public subjects returned HTTP 200, protected API returned 401, anonymous private S3 read returned 403, and authorized read of `RCOMP.pdf` still matched SHA-256. API/web and shared PostgreSQL/MinIO containers were healthy. Production auto deployments are enabled.
 
 Running revisions: API `2f344716`, web `7bcb7df0`. Deleting the production source volumes ended direct rollback to old Supabase. For future application rollback, deploy a reviewed earlier application revision against the shared services and reconcile any data written since that revision; the deleted source stack cannot serve as a rollback target. No deployment or configuration step remains for the user.
+
+## Post-migration note preservation inventory (Issue #161)
+
+Reconciled on **9 December 2026** against production `antirecurso_prod.antirecurso.notes` (28 rows; `antirecurso_dev` has 0 rows) and private MinIO bucket `antirecurso-prod-notes`. A root-readable (`0600`) pre-write snapshot of `antirecurso.notes` (all 28 rows) was saved in the restricted VPS migration directory (`/data/nei-shared/antirecurso-migration/`).
+
+### Preservation rules and serving behavior
+
+- `POST /notes/:id/view` prefers a verified private S3 object (`distribution/notes/<upload_id>`) and issues a five-minute signed same-origin URL when present, while retaining `notes.url` as external source provenance and falling back to `notes.url` when no private object exists or storage is unconfigured.
+- Every preserved note receives its own distinct `upload_id` and matching `note_uploads` ownership record (so future `PATCH /notes/:id` replacements and account deletion clean up every owned copy without false shared-asset conflicts); `notes.url`, `user_id`, `subject_id`, `views`, and `created_at` remain untouched.
+- Original surviving assets are never deleted: `antirecurso-prod-notes/RCOMP.pdf` was copied (not moved) to Note `#24`'s distribution key and remains intact at the bucket root.
+
+### Preserved and recovered private copies (7 rows)
+
+All seven objects in `antirecurso-prod-notes` were verified by re-download for exact byte length, `Content-Type: application/pdf`, PDF header signature (`%PDF-1.4` / `%PDF-1.7`), `%%EOF` trailer, SHA-256 digest, and HTTP `403` on anonymous bucket access. Corresponding ownership rows were recorded in `antirecurso.note_uploads` for all seven `upload_id` values.
+
+- **Approval and permissions basis**: Note `#24` was recovered directly from NEI's own previously uploaded `RCOMP.pdf` object in `antirecurso-prod-notes`. Notes `#9`–`#14` are author-submitted Google Drive PDFs already published in the Antirecurso catalogue with link sharing enabled; preservation into NEI private storage was explicitly approved by the NEI repository maintainer on **9 December 2026** (recorded in restricted NEI operator records alongside the pre-write snapshot and author contact mapping), retaining each note's original `notes.url` provenance, author attribution, and `note_uploads` ownership so the author's removal/account-deletion rights remain enforceable.
+
+| Note ID | Subject | Title | Source & provenance | Target `distribution/notes/<upload_id>` | Bytes | SHA-256 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `9` | `amata` | Resumos de AMATA | Google Drive PDF (`notes.url` retained) | `148ca153-f5e5-42a2-a72b-f0bcbccbd9e8` | `28307321` | `da9feb345e2d1f8dc16d8ed46027583c4285308eb8a75b8c2c4333468b0d8408` |
+| `10` | `prcmp` | Resumos de PRCMP | Google Drive PDF (`notes.url` retained) | `347f4d59-16c9-4a6f-891d-e2b451f9e64e` | `1211208` | `2e5cc9c2681a16a846afab8792d18e7af3f67547e3504a01dfba4375f4cb148a` |
+| `11` | `algan` | Resumos de ALGAN | Google Drive PDF (`notes.url` retained) | `b62af91a-a3ab-42a7-8128-0c90bf415b3b` | `15768965` | `5531f385e46173d333e6c26a7d723962ac4292d2ae8ac958a2f8b34ef860fd8c` |
+| `12` | `mdisc` | Resumos Exame Parcial MDISC | Google Drive PDF (`notes.url` retained) | `cc3049a2-de75-4aae-aa43-28bc7ec1281b` | `6838255` | `18052233f698c5fd6c0390a16f89e1fc2801f530946320423b246f0788ddf002` |
+| `13` | `mdisc` | Resumos Teste MDISC | Google Drive PDF (`notes.url` retained) | `850d0a38-fc4b-449f-a44b-df827e6350b9` | `626258` | `d3a77ec7dc48f07c023f09af5b03fb43d3c1feeda970e0c89aca018ae2b9a6d8` |
+| `14` | `pprog` | Resumos Teste PPROG | Google Drive PDF (`notes.url` retained) | `55e2dcce-8bfe-4938-81c7-b84c69d90437` | `452898` | `15d3fe8a0f4f6683bd0d96a9c21038ac3805b8055ddd1e5e2407c893e89ee575` |
+| `24` | `rcomp` | Resumos de RCOMP [PDF] | Recovered from surviving `antirecurso-prod-notes/RCOMP.pdf` (146 pages, Microsoft Word export, original kept) | `ff291af2-db82-4bd8-b717-761d38d92311` | `2754323` | `f8f3b25659ed6c71eacdd8c7fe083368461603ab09ad18fa7d4a10b2a2d1d5ae` |
+
+Note `#24` serves immediately in production (no `notes.url` precedence conflict). Notes `#9`–`#14` continue serving via their retained `notes.url` until the `POST /notes/:id/view` precedence change is promoted to `main` and deployed, at which point they switch automatically to private signed URLs while keeping `notes.url` intact.
+
+### External SharePoint Word sources pending owner/ISEP export (10 rows)
+
+All ten external SharePoint rows point to ISEP tenant Word documents (`myisepipp-my.sharepoint.com/:w:`). Rows `#3`–`#8`, `#15`, and `#16` also carry legacy missing Supabase `upload_id` values; `POST /notes/:id/view` falls back to `notes.url` whenever no object exists at `distribution/notes/<upload_id>`. Owner account mapping stays in restricted operator records (look up `notes.user_id` in production when following up).
+
+| Note ID | Subject | Title | Existing `upload_id` (stale/missing) | Probe result (2026-12-09) | Follow-up |
+| --- | --- | --- | --- | --- | --- |
+| `2` | `scomp` | Resumos de SCOMP | _none_ | Redirects to ISEP Microsoft 365 login (`login.microsoftonline.com`) | Confirm permission and obtain PDF export from the note owner (or authorized ISEP tenant session); store under a fresh unique `upload_id` + `note_uploads` row while retaining `notes.url` (paired with `#23`). |
+| `3` | `rcomp` | Resumos de RCOMP | `e8c04c11-b9f7-49c3-b72a-2c1b245e68dd` | Redirects to ISEP Microsoft 365 login | Keep linked SharePoint Word provenance (`notes.url`); PDF counterpart is already recovered on Note `#24` (do not share `upload_id`). |
+| `4` | `sgrai` | Resumos de SGRAI | `6e93eb76-efa4-4b6c-9667-c8feedc5e063` | Redirects to ISEP Microsoft 365 login | Same as `#2`; store PDF export under row's own `upload_id` + `note_uploads` row or keep paired with `#22` once recovered. |
+| `5` | `algav` | Resumos de ALGAV | `e44aab83-0180-49fe-82d0-4044f8979ad8` | Redirects to ISEP Microsoft 365 login | Same as `#4` (paired with `#28`). |
+| `6` | `asist` | Resumos de ASIST | `1017357e-9a6a-487b-80f6-2eeebf91d113` | Redirects to ISEP Microsoft 365 login | Same as `#4` (paired with `#27`). |
+| `7` | `lprog` | Resumos de LPROG | `01d10dba-e533-43b9-8630-8e4291449b65` | Redirects to ISEP Microsoft 365 login | Same as `#4` (paired with `#25`). |
+| `8` | `arqsi` | Resumos de ARQSI | `7ef0b335-3bba-455f-9cbb-63f50e15889e` | Redirects to ISEP Microsoft 365 login | Same as `#4` (paired with `#20`). |
+| `15` | `infor` | Resumos de INFOR | `e1c90e7c-f17d-4f70-b02e-aade7008dcb0` | SharePoint error: `Sorry, you cannot access this document. Please contact the person who shared it with you.` | Contact the note owner to restore sharing or supply approved PDF export (paired with `#21`). |
+| `16` | `corga` | Resumos de Corga | `71b12a51-7550-4623-87a2-7ad45d272fd3` | SharePoint error: `Sorry, you cannot access this document. Please contact the person who shared it with you.` | Contact the note owner to restore sharing or supply approved PDF export (paired with `#26`). |
+| `18` | `gesta` | Resumos de GESTA | _none_ | Redirects to ISEP Microsoft 365 login | Same as `#2` (paired with `#29`). |
+
+### Unresolved missing private PDFs pending owner recovery (11 rows)
+
+These eleven rows had no object in Supabase Storage before migration and no external `notes.url`. Their metadata rows and original `upload_id` values remain intact; no record was deleted. When any PDF is recovered from its original owner, validate with `application/pdf` + `%PDF-` + `<= 64 MiB`, upload to `distribution/notes/<upload_id>`, verify the downloaded SHA-256, and backfill its `note_uploads` ownership row.
+
+| Note ID | Subject | Title | Expected `distribution/notes/<upload_id>` | Pages | Follow-up |
+| --- | --- | --- | --- | --- | --- |
+| `17` | `corga` | Resumos 2ª Parte | `0601eb0d-bb38-4750-8eef-6e41ba2ec689` | `10` | Contact original author of Note `#17` (via restricted production record) to recover PDF and upload to existing `upload_id`. |
+| `19` | `prcmp` | Resumos PRCMP | `e2a2dab7-cc99-4d10-b343-69af30f444b5` | `17` | Contact original author of Note `#19` (via restricted production record) to recover scanned PDF and upload to existing `upload_id`. |
+| `20` | `arqsi` | Resumos de ARQSI [PDF] | `2abec841-4c13-4b55-a8f3-ad89fd8d412b` | `40` | Paired with SharePoint Note `#8`; request PDF export from note owner and upload to existing `upload_id`. |
+| `21` | `infor` | Resumos de INFOR [PDF] | `b40b6b4b-cdc4-4c3d-acbf-cf6639af132c` | `13` | Paired with SharePoint Note `#15` (currently access-denied); request PDF from note owner. |
+| `22` | `sgrai` | Resumos de SGRAI [PDF] | `78cc9adb-7288-4867-a49f-00faf35365c4` | `13` | Paired with SharePoint Note `#4`; request PDF export from note owner. |
+| `23` | `scomp` | Resumos de SCOMP [PDF] | `f05534f9-bc80-4104-9378-f62dfdd64976` | `112` | Paired with SharePoint Note `#2`; request PDF export from note owner. |
+| `25` | `lprog` | Resumos de LPROG [PDF] | `669d9f64-032f-4599-b78e-3f0085756bec` | `39` | Paired with SharePoint Note `#7`; request PDF export from note owner. |
+| `26` | `corga` | Resumos de Corga [PDF] | `e336a4af-6565-42ed-b182-4f3287b6a4dc` | `19` | Paired with SharePoint Note `#16` (currently access-denied); request PDF from note owner. |
+| `27` | `asist` | Resumos de ASIST [PDF] | `7f6c548c-3f77-40b6-9042-8835be392308` | `131` | Paired with SharePoint Note `#6`; request PDF export from note owner. |
+| `28` | `algav` | Resumos de ALGAV [PDF] | `4355d065-1eef-478c-bf34-68a5f863caf1` | `39` | Paired with SharePoint Note `#5`; request PDF export from note owner. |
+| `29` | `gesta` | Resumos de GESTA [PDF] | `3b338b3f-4181-4f48-b37c-d5be27774a6c` | `100` | Paired with SharePoint Note `#18`; request PDF export from note owner. |
+
+### Post-deploy production smoke checklist
+
+After promoting the `POST /notes/:id/view` change from `dev` to `main`:
+
+1. Call `POST /notes/9/view` through `POST /notes/14/view` with an authenticated session and confirm each returns `/api/protected/notes/:id/file?expires=...&signature=...`, streams `application/pdf` (via the web proxy `/api/protected/notes/:id/file?...` or directly against the API at `GET /notes/:id/file?...` with the same query string), and retains its original Google Drive `url` on `GET /subjects/:subject_id/notes`.
+2. Call `POST /notes/24/view` and confirm signed download streams the 146-page `RCOMP.pdf` copy while `antirecurso-prod-notes/RCOMP.pdf` remains present.
+3. Call `POST /notes/3/view` (stale `upload_id` + SharePoint `url`) and confirm HTTP `200` external SharePoint fallback.

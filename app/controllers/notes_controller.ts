@@ -299,32 +299,41 @@ export default class NotesController {
 
   /**
    * Increment views and return a signed URL for viewing the note's file.
+   * Prefers a verified private storage copy while retaining `notes.url` as provenance
+   * and external fallback when no private object exists.
    * POST /notes/:id/view
    */
   async view({ params, response }: HttpContext) {
     await Note.query().where('id', params.id).increment('views', 1)
     const note = await Note.findOrFail(params.id)
 
-    // If the note has a direct URL stored, return it
+    if (note.uploadId) {
+      if (storageService.isConfigured()) {
+        try {
+          const path = storageService.buildDistributionPath('notes', note.uploadId)
+          if (await storageService.exists(path)) {
+            const expires = Date.now() + 300_000
+            const signature = signNoteAccess(env.get('APP_KEY'), note.id, note.uploadId, expires)
+            return response.ok({
+              url: `/api/protected/notes/${note.id}/file?expires=${expires}&signature=${signature}`,
+            })
+          }
+          if (!note.url) {
+            throw new StorageObjectNotFoundError(path)
+          }
+        } catch (error) {
+          return this.handleStorageError(error, response, 'File not found')
+        }
+      } else if (!note.url) {
+        return this.handleStorageError(new StorageNotConfiguredError(), response, 'File not found')
+      }
+    }
+
     if (note.url) {
       return response.ok({ url: note.url })
     }
 
-    if (!note.uploadId) {
-      return response.notFound({ message: 'No file available for this note' })
-    }
-
-    try {
-      const path = storageService.buildDistributionPath('notes', note.uploadId)
-      if (!(await storageService.exists(path))) throw new StorageObjectNotFoundError(path)
-      const expires = Date.now() + 300_000
-      const signature = signNoteAccess(env.get('APP_KEY'), note.id, note.uploadId, expires)
-      return response.ok({
-        url: `/api/protected/notes/${note.id}/file?expires=${expires}&signature=${signature}`,
-      })
-    } catch (error) {
-      return this.handleStorageError(error, response, 'File not found')
-    }
+    return response.notFound({ message: 'No file available for this note' })
   }
 
   async file({ params, request, response }: HttpContext) {
