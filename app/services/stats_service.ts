@@ -1,6 +1,7 @@
 import db from '@adonisjs/lucid/services/db'
 import Answer from '#models/answer'
 import Subject from '#models/subject'
+import { normalizeSubjectSlug } from '#services/exams/exam_config'
 
 /**
  * Subject-specific configuration constants.
@@ -9,7 +10,7 @@ import Subject from '#models/subject'
 const EXAM_WEIGHTS: Record<string, number> = {
   rcomp: 0.3,
   scomp: 0.6,
-  algav: 0.5,
+  iarti: 0.5,
   sgrai: 0.3,
   prcmp: 0.55,
   arqcp: 0.4,
@@ -20,7 +21,7 @@ const EXAM_WEIGHTS: Record<string, number> = {
 const MIN_GRADES: Record<string, number> = {
   rcomp: 7,
   scomp: 7.5,
-  algav: 7.5,
+  iarti: 7.5,
   sgrai: 8,
   prcmp: 8,
   arqcp: 7.5,
@@ -46,7 +47,7 @@ export default class StatsService {
    */
   async getStats(subjectId: number, userId: number) {
     const subject = await Subject.findOrFail(subjectId)
-    const subjectSlug = subject.slug
+    const subjectSlug = normalizeSubjectSlug(subject.slug)
 
     // Batch independent reads to reduce DB round trips:
     // 1) user+subject answer_question aggregates

@@ -39,10 +39,9 @@ export default class SubjectsController {
    */
   async index({ request, response }: HttpContext) {
     const withQuestions = request.input('with_questions')
+    const query = Subject.query().orderBy('id', 'asc')
     const subjects =
-      withQuestions === 'true'
-        ? await Subject.query().whereHas('questions', (q) => q)
-        : await Subject.all()
+      withQuestions === 'true' ? await query.whereHas('questions', (q) => q) : await query
 
     return response.ok(subjects.map((subject) => this.serializeSubject(subject)))
   }

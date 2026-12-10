@@ -324,6 +324,7 @@ type SavedExamState = {
 #### `GET /subjects`
 
 - Query: `with_questions?: string`; only exact value `true` filters out subjects without questions.
+- Ordering: deterministic `id` ascending.
 - Response: `200 Subject[]`.
 
 #### `GET /subjects/:id`
@@ -336,6 +337,7 @@ type SavedExamState = {
 
 - Path: `id` is a positive integer.
 - Ownership: statistics always use authenticated local user id.
+- Subject slug normalization: trims/lowercases `subjects.slug` and maps legacy alias `algav` to `iarti` when resolving `exam_weight` and `min_grade` (shared with realistic-exam rule lookup).
 - Response:
 
 ```ts

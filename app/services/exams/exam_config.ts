@@ -16,6 +16,15 @@ export type SubjectExamRule = {
   minimum_options: number
 }
 
+const SUBJECT_SLUG_ALIASES: Record<string, string> = {
+  algav: 'iarti',
+}
+
+export function normalizeSubjectSlug(slug: string): string {
+  const normalized = slug.trim().toLowerCase()
+  return SUBJECT_SLUG_ALIASES[normalized] ?? normalized
+}
+
 const SUBJECT_RULES_BY_SLUG: Record<string, SubjectExamRule> = {
   rcomp: {
     n_of_questions: 17,
@@ -27,7 +36,7 @@ const SUBJECT_RULES_BY_SLUG: Record<string, SubjectExamRule> = {
     penalizing_factor: 1 / 3,
     minimum_options: 2,
   },
-  algav: {
+  iarti: {
     n_of_questions: 5,
     penalizing_factor: 1 / 4,
     minimum_options: 5,
@@ -62,7 +71,7 @@ const SUBJECT_RULES_BY_SLUG: Record<string, SubjectExamRule> = {
 export const DEFAULT_EXAM_RULE = SUBJECT_RULES_BY_SLUG.default
 
 export function getSubjectExamRule(slug: string): SubjectExamRule {
-  return SUBJECT_RULES_BY_SLUG[slug] ?? DEFAULT_EXAM_RULE
+  return SUBJECT_RULES_BY_SLUG[normalizeSubjectSlug(slug)] ?? DEFAULT_EXAM_RULE
 }
 
 export function modeRequiresUser(mode: ExamMode): boolean {
