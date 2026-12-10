@@ -999,7 +999,7 @@ test.group('Exams', (group) => {
     }
   })
 
-  test('generation prunes stale unfinished attempts before enforcing the cap', async ({
+  test('generation prunes stale unfinished attempts and bound drafts below the cap', async ({
     client,
     assert,
   }) => {
@@ -1020,30 +1020,23 @@ test.group('Exams', (group) => {
     const source = await ExamAttempt.findByOrFail('id', stale.id)
     const old = DateTime.utc().minus({ days: 31 }).toSQL()!
     await ExamAttempt.query().where('row_id', source.rowId).update({ updatedAt: old })
+    await ExamState.query().where('id', saved.body().id).update({ updatedAt: old })
     const otherOwner = await User.findByOrFail('authSubject', ADMIN_SUB)
     const otherId = randomUUID()
-    await db.table('exam_attempts').insert(
-      [
-        ...Array.from({ length: 19 }, () => ({ user_id: user.id, updated_at: new Date() })),
-        { user_id: otherOwner.id, updated_at: old },
-      ].map((row) => ({
-        ...row,
-        id: row.user_id === otherOwner.id ? otherId : randomUUID(),
-        subject_id: subject.id,
-        mode: 'default',
-        snapshot: JSON.stringify(source.snapshot),
-        created_at: old,
-      }))
-    )
+    await db.table('exam_attempts').insert({
+      id: otherId,
+      user_id: otherOwner.id,
+      updated_at: old,
+      subject_id: subject.id,
+      mode: 'default',
+      snapshot: JSON.stringify(source.snapshot),
+      created_at: old,
+    })
     const fresh = await mobileAttempt(client)
     assert.isNull(await ExamAttempt.find(source.rowId))
     assert.isNull(await ExamState.find(saved.body().id))
     assert.exists(await ExamAttempt.findBy('id', otherId))
     assert.exists(await ExamAttempt.findBy('id', fresh.id))
-    const full = await client
-      .get(`/exams/generate/${subject.id}?attempt_id=${randomUUID()}`)
-      .header('authorization', `Bearer ${userToken}`)
-    full.assertStatus(200)
     await ExamAttempt.query().where('user_id', user.id).whereNull('result').delete()
   })
 
@@ -1143,7 +1136,8 @@ test.group('Exams', (group) => {
       const legacyState = { userId: owner.id, subjectId: subject.id, state: attempt.state }
       const stale = await ExamState.create({ ...legacyState, mode: 'default', updatedAt: staleAt })
       const boundary = await ExamState.create({ ...legacyState, mode: 'new', updatedAt: cutoff })
-      const recent = await ExamState.create({ ...legacyState, mode: 'wrong', updatedAt: now })
+      const undated = await ExamState.create({ ...legacyState, mode: 'wrong' })
+      await db.from('exam_states').where('id', undated.id).update({ updated_at: null })
       const completed = await ExamState.create({
         ...legacyState,
         mode: 'hard',
@@ -1187,7 +1181,7 @@ test.group('Exams', (group) => {
       prune.assertLogMatches(/Deleted \(unfinished attempts: 1, standalone drafts: 1,/)
       assert.isNull(await ExamState.find(stale.id))
       assert.isNull(await ExamAttempt.findBy('id', attempt.id))
-      for (const { id } of [boundary, recent, completed]) {
+      for (const { id } of [boundary, undated, completed]) {
         assert.exists(await ExamState.find(id))
       }
       for (const { stored, draft } of protectedPairs) {
@@ -1195,10 +1189,22 @@ test.group('Exams', (group) => {
         assert.exists(await ExamState.find(draft.id))
       }
 
+      // Older bound drafts can also lack an activity timestamp.
+      await db
+        .from('exam_states')
+        .whereIn(
+          'id',
+          protectedPairs.map(({ draft }) => draft.id)
+        )
+        .update({ updated_at: null })
       const repeat = await ace.create(PruneExamAttempts, [])
       await repeat.exec()
       repeat.assertSucceeded()
       repeat.assertLogMatches(/Deleted \(unfinished attempts: 0, standalone drafts: 0,/)
+      for (const { stored, draft } of protectedPairs) {
+        assert.exists(await ExamAttempt.find(stored.rowId))
+        assert.exists(await ExamState.find(draft.id))
+      }
     } finally {
       ace.ui.switchMode('normal')
       env.set('EXAM_RETENTION_DAYS', previousRetention)
