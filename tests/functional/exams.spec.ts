@@ -1145,6 +1145,14 @@ test.group('Exams', (group) => {
         updatedAt: staleAt,
       })
       await ExamAttempt.query().where('id', attempt.id).update({ updatedAt: staleAt })
+      const boundaryAttempt = await ExamAttempt.create({
+        id: randomUUID(),
+        userId: owner.id,
+        subjectId: subject.id,
+        mode: 'default',
+        snapshot: { questions: [], nOfQuestions: null, penalizingFactor: null },
+        updatedAt: cutoff,
+      })
       const protectedPairs = []
       for (const [mode, isCompleted, updatedAt] of [
         ['custom', true, staleAt],
@@ -1181,6 +1189,7 @@ test.group('Exams', (group) => {
       prune.assertLogMatches(/Deleted \(unfinished attempts: 1, standalone drafts: 1,/)
       assert.isNull(await ExamState.find(stale.id))
       assert.isNull(await ExamAttempt.findBy('id', attempt.id))
+      assert.exists(await ExamAttempt.find(boundaryAttempt.rowId))
       for (const { id } of [boundary, undated, completed]) {
         assert.exists(await ExamState.find(id))
       }
