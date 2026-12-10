@@ -39,7 +39,7 @@ Retain the transactional before/after audit and backup. See `docs/QUESTION_IMPOR
 
 `.github/workflows/ci.yml` requires frozen install, lint, typecheck, Japa tests, migrations against isolated PostgreSQL, production build/audit, and non-root Docker build for every PR to `dev` or `main`. The separate security workflow runs for pull requests.
 
-Deploy `exams:prune-attempts` as a daily runtime command after migrations. It removes only unfinished attempts inactive for 30 days; completed history remains. Keep owner-first locking across pruning, exam mutations and account deletion.
+Deploy `exams:prune-attempts` as a daily runtime command after migrations, with the same `EXAM_RETENTION_DAYS` setting as the API (default 30). Run with `--dry-run` first to report eligible unfinished attempts and standalone drafts. Completed history remains. Keep owner-first locking across pruning, exam mutations and account deletion.
 
 Deployment is a reviewed `main` image rollout. `RUN_MIGRATIONS=true` makes the entrypoint apply migrations before serving; verify the migration result before web traffic. Health is `GET /`. For cross-repository contract changes, deploy and smoke this API before the Antirecurso web PR unless the documented rollout for that change requires a compatible web release first. Follow [the API contract](docs/API.md#common-response-and-error-rules) for legacy account recovery.
 

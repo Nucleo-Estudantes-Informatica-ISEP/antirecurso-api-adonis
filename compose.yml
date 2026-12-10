@@ -10,6 +10,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       APP_KEY: ${APP_KEY:-${SERVICE_BASE64_32_APPKEY:-development-only-antirecurso-api-app-key}}
       SESSION_DRIVER: ${SESSION_DRIVER:-cookie}
+      EXAM_RETENTION_DAYS: ${EXAM_RETENTION_DAYS:-30}
 
       DB_URL: ${DB_URL:?Configure DB_URL in Coolify}
       DB_SCHEMA: ${DB_SCHEMA:-antirecurso}
