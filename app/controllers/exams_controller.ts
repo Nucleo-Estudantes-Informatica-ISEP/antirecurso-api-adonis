@@ -311,9 +311,10 @@ export default class ExamsController {
         .orderByRaw('DATE(created_at)'),
       Answer.query()
         .join('subjects', 'subjects.id', 'answers.subject_id')
-        .select('subjects.name')
+        .select('subjects.id', 'subjects.name')
         .count('* as count')
-        .groupBy('subjects.name'),
+        .groupBy('subjects.id', 'subjects.name')
+        .orderBy('subjects.id', 'asc'),
       Answer.query().select('mode').count('* as count').groupBy('mode'),
     ])
 

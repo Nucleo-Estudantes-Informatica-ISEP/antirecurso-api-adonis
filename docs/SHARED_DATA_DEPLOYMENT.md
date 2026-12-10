@@ -133,3 +133,76 @@ After promoting the `POST /notes/:id/view` change from `dev` to `main`:
 1. Call `POST /notes/9/view` through `POST /notes/14/view` with an authenticated session and confirm each returns `/api/protected/notes/:id/file?expires=...&signature=...`, streams `application/pdf` (via the web proxy `/api/protected/notes/:id/file?...` or directly against the API at `GET /notes/:id/file?...` with the same query string), and retains its original Google Drive `url` on `GET /subjects/:subject_id/notes`.
 2. Call `POST /notes/24/view` and confirm signed download streams the 146-page `RCOMP.pdf` copy while `antirecurso-prod-notes/RCOMP.pdf` remains present.
 3. Call `POST /notes/3/view` (stale `upload_id` + SharePoint `url`) and confirm HTTP `200` external SharePoint fallback.
+
+## Course-unit catalogue verification and rename record (Issue #163)
+
+Verified on **10 December 2026** against the authoritative public ISEP curriculum pages and both deployed PostgreSQL catalogues (`antirecurso_prod` and `antirecurso_dev`).
+
+### Authoritative curriculum sources
+
+- **LEI — Licenciatura em Engenharia Informática (ISEP)**: [`https://www.isep.ipp.pt/Course/Course/26`](https://www.isep.ipp.pt/Course/Course/26) (Registo DGES `R/A-EF 840/2011/AL02`, Processo A3ES `ACEF/2425/0213022`, valid `2025-07-31` to `2031-08-31`; 30 course units).
+- **ALGAV rename and credit transfer**. The ISEP accreditation submission explicitly names the change on [PDF page 7](https://portal.isep.ipp.pt/intranet/info/PublicDocumentDownload.aspx?f=1765269#page=7) and records ALGAV credit transfer to IARTI on [PDF page 126](https://portal.isep.ipp.pt/intranet/info/PublicDocumentDownload.aspx?f=1765269#page=126). The [DGES study plan](https://www.dges.gov.pt/simges/public/www/cursos/18353) lists IARTI in the first semester of year three for 5 ECTS.
+- **MEI — Mestrado em Engenharia Informática (ISEP)**: [`https://www.isep.ipp.pt/Course/Course/87`](https://www.isep.ipp.pt/Course/Course/87) (41 course units across branches/semesters).
+
+### Production catalogue map (`antirecurso_prod.antirecurso.subjects`, 17 rows)
+
+Sixteen of seventeen production rows already matched the authoritative ISEP LEI/MEI course-unit names character-for-character. Only `id = 1` (`Algoritmia Avançada`, `slug = 'algav'`) changed in the current LEI 3.º Ano / 1.º Semestre curriculum (`modal85528`: **Inteligência Artificial**, acronym `IARTI`, 5 ECTS, 1T/1TP/2PL, RUC Carlos Ramos).
+
+Before modifying either database, root-readable (`0600`) CSV snapshots of `antirecurso.subjects` were saved on the VPS at `/data/nei-shared/antirecurso-migration/subjects-prod-pre-163-2026-12-10.csv` (17 rows) and `/data/nei-shared/antirecurso-migration/subjects-dev-pre-163-2026-12-10.csv` (8 rows). With repository maintainer authorization on **10 December 2026**, `id = 1` was updated transactionally in place (`UPDATE subjects SET name = 'Inteligência Artificial', slug = 'iarti', updated_at = now() WHERE id = 1 AND slug = 'algav'`). Every `subjects.id` and every dependent row count remained unchanged.
+
+| Subject ID | Slug | Official ISEP Name | Curricular Programme & Placement | `year` | Associations Preserved (`Q / QT / Notes / Answers / Scores / States / Attempts`) | Status |
+| ---: | --- | --- | --- | ---: | --- | --- |
+| `1` | `iarti` _(was `algav`)_ | Inteligência Artificial _(was Algoritmia Avançada)_ | LEI — 3.º Ano, 1.º Semestre (`modal85528`) | `2022` | `41 / 1 / 2 / 4058 / 441 / 7 / 0` | Renamed in place; verified live |
+| `2` | `arqcp` | Arquitetura de Computadores | LEI — 2.º Ano, 1.º Semestre (`modal85515`) | `2022` | `360 / 1 / 0 / 4681 / 335 / 14 / 0` | Verified exact match |
+| `3` | `asist` | Administração de Sistemas | LEI — 3.º Ano, 1.º Semestre (`modal85525`) | `2022` | `778 / 1 / 2 / 16213 / 575 / 4 / 0` | Verified exact match |
+| `4` | `odsoft` | Organização do Desenvolvimento de Software | MEI — 1.º Ano, 1.º Semestre (`modal88865`) | `2022` | `88 / 1 / 0 / 68 / 23 / 2 / 0` | Verified exact match |
+| `5` | `prcmp` | Princípios da Computação | LEI — 1.º Ano, 1.º Semestre (`modal85509`) | `2022` | `122 / 1 / 2 / 5210 / 494 / 18 / 0` | Verified exact match |
+| `6` | `rcomp` | Redes de Computadores | LEI — 2.º Ano, 2.º Semestre (`modal80762`) | `2022` | `600 / 1 / 2 / 11767 / 629 / 19 / 0` | Verified exact match |
+| `7` | `scomp` | Sistemas de Computadores | LEI — 2.º Ano, 2.º Semestre (`modal80763`) | `2022` | `127 / 1 / 2 / 10694 / 566 / 23 / 0` | Verified exact match |
+| `8` | `sgrai` | Sistemas Gráficos e Interação | LEI — 3.º Ano, 1.º Semestre (`modal85530`) | `2022` | `302 / 1 / 2 / 6799 / 438 / 3 / 0` | Verified exact match |
+| `9` | `lprog` | Linguagens e Programação | LEI — 2.º Ano, 2.º Semestre (`modal80761`) | `2023` | `0 / 0 / 2 / 0 / 0 / 0 / 0` | Verified exact match |
+| `10` | `arqsi` | Arquitetura de Sistemas | LEI — 3.º Ano, 1.º Semestre (`modal85526`) | `2023` | `0 / 0 / 2 / 0 / 0 / 0 / 0` | Verified exact match |
+| `11` | `amata` | Análise Matemática | LEI — 1.º Ano, 1.º Semestre (`modal85507`) | `2023` | `0 / 0 / 1 / 0 / 0 / 0 / 0` | Verified exact match |
+| `12` | `algan` | Álgebra Linear e Geometria Analítica | LEI — 1.º Ano, 1.º Semestre (`modal85505`) | `2023` | `0 / 0 / 1 / 0 / 0 / 0 / 0` | Verified exact match |
+| `13` | `mdisc` | Matemática Discreta | LEI — 1.º Ano, 2.º Semestre (`modal80752`) | `2023` | `0 / 0 / 2 / 0 / 0 / 0 / 0` | Verified exact match |
+| `14` | `pprog` | Paradigmas da Programação | LEI — 1.º Ano, 2.º Semestre (`modal80753`) | `2023` | `0 / 0 / 1 / 0 / 0 / 0 / 0` | Verified exact match |
+| `15` | `infor` | Informática nas Organizações | LEI — 3.º Ano, 2.º Semestre (`modal80771`) | `2023` | `0 / 0 / 2 / 0 / 0 / 0 / 0` | Verified exact match |
+| `16` | `corga` | Comportamento Organizacional | LEI — 3.º Ano, 2.º Semestre (`modal80770`) | `2023` | `0 / 0 / 3 / 0 / 0 / 0 / 0` | Verified exact match |
+| `17` | `gesta` | Gestão | LEI — 3.º Ano, 1.º Semestre (`modal85527`) | `2023` | `0 / 0 / 2 / 0 / 0 / 0 / 0` | Verified exact match |
+
+### Development catalogue alignment (`antirecurso_dev.antirecurso.subjects`, 8 rows)
+
+`antirecurso_dev` previously stored lowercase slugs (`algav`, `asist`, `odsoft`, `rcomp`, `scomp`, `sgrai`, `arqcp`, `prcmp`) as display `name` values across its 8 question-bearing rows (`id = 1..8`, `year = 2024`). All eight rows were updated transactionally in place to their official ISEP display names (and `id = 1` `slug` updated from `algav` to `iarti`), preserving every ID and question/question-type count (`21, 717, 87, 429, 63, 89, 119, 56`).
+
+### API, web, and mobile reference audit
+
+- **API (`antirecurso-api-adonis`)**: All foreign keys (`question_types`, `questions`, `notes`, `answers`, `scores`, `exam_states`, `exam_attempts`) reference `subjects.id`. Display names in `GET /subjects`, `GET /subjects/:id`, `GET /subjects/:id/notes`, `GET /notes/:id`, `GET /subjects/:id/scoreboard/:mode`, `GET /exams`, `GET /exams/:id`, `GET /exams/pending`, `GET /user/scores`, `GET /user/answers`, and `GET /admin/exams` are resolved dynamically from `subjects`.
+  - Updated `app/services/exams/exam_config.ts` and `app/services/stats_service.ts` to share `normalizeSubjectSlug()` with `algav -> iarti` aliasing so realistic-exam rules and subject stats (`exam_weight`, `min_grade`) work identically for both `iarti` and legacy `algav`.
+  - Updated `SubjectsController.index()` to order deterministically by `id ASC` so in-place PostgreSQL updates do not reorder catalogue responses, and updated `GET /admin/exams` to group by `(subjects.id, subjects.name)` ordered by `subjects.id ASC`.
+- **Web (`antirecurso`)**: Exam, note, scoreboard, stats, and admin note pages (`/exams`, `/notes`, `/scoreboard`, `/stats/[id]`, `/admin/notes`, `NoteModal`, `/admin`) fetch subjects dynamically from the API, display `{subject.name}` and `{subject.slug}`, and key routes, dropdown values, shuffle seeds, and local exam-state storage on numeric `subject.id`. No web code change is required. Historical release notes in `src/app/(guest)/changelog/page.tsx` intentionally keep `ALGAV` as historical provenance.
+- **Mobile (`antirecurso-mobile`)**: Subject study, notes, and rankings screens fetch `/subjects` dynamically, filter by `subject.name`, and route by numeric `subject.id`. No mobile code change is required.
+
+### Unresolved academic-owner decisions and rollout notes
+
+1. **Question bank scope & mis-tagged `exam` labels for `id = 1` (`iarti`)**: Production `subject_id = 1` holds 41 questions (`21` tagged `exam = 'algav'`, `20` tagged `exam = 'scomp'`), covering legacy ALGAV/Prolog/search material rather than the newly added `Inteligência Artificial` modules (neural networks/deep learning, computer vision, robotics, NLP, generative AI/LLMs, ethics). Content verification, `exam` tag cleanup, and syllabus expansion remain for the academic owner under `#136`, `#120`, and `#119`.
+2. **Legacy note titles on `id = 1`**: Notes `#5` (`Resumos de ALGAV`) and `#28` (`Resumos de ALGAV [PDF]`) retain their author-submitted titles (pending owner/SharePoint recovery under `#161`); confirm with the academic owner whether to keep historical titles or update them after recovery.
+3. **Realistic-exam and grade parameters for `iarti`**: `iarti` retains the prior `algav` configuration (`5` questions, `1/4` penalty, `5` minimum options, `exam_weight: 0.5`, `min_grade: 7.5`) until the academic owner confirms whether `Inteligência Artificial` uses different grading/exam parameters.
+4. **Catalogue `year` column semantics**: Stored `subjects.year` values (`2022`/`2023` in production, `2024` in dev) reflect catalogue-entry creation year rather than curricular year (`1.º–3.º Ano`) and were left untouched.
+
+### Production realistic-exam cutover
+
+The production slug changed at **08:17:46 UTC on 10 December 2026**, before the API rollout. Until the new API is deployed, the older API asks for 10 questions with zero penalty and uses the default minimum grade (9.5). A five-answer ALGAV draft submitted to that version can fail count validation.
+
+A read-only PostgreSQL audit at **08:29:17 UTC** found zero realistic attempt snapshots, zero active realistic saved states, one completed realistic saved state from before the rename, and zero realistic submissions for subject 1 since the rename. The production API request log contained 34 completed requests since the rename and no exam generation, submission, or state-save requests at the time of inspection. No persisted scores or exam records required correction at that point. The database audit cannot see progress held only in a browser or mobile client.
+
+The updated API grades owner-scoped 10-question snapshots from the fallback window using the original zero-penalty rule and replays completed results without applying the scoreboard contribution again. Five-question generation and submissions use the restored IARTI rule. Clients with 10-question progress and no attempt ID need to start a new realistic exam after rollout because the API cannot verify which rule generated their questions.
+
+### Post-deploy production smoke checklist (Issue #163)
+
+After promoting from `dev` to `main`:
+
+1. Call `GET /subjects` and `GET /subjects?with_questions=true` and confirm `id = 1` appears first (`id` ascending) as `{"id": 1, "name": "Inteligência Artificial", "slug": "iarti", "year": 2022}`.
+2. Call `GET /exams/generate/1?mode=realistic` and confirm 5 questions are returned.
+3. Call `GET /subjects/1/stats` with an authenticated session and confirm `exam_weight: 0.5` and `min_grade: 7.5`.
+4. Confirm `/exams`, `/notes`, `/scoreboard`, and `/admin/notes` on the web app display `Inteligência Artificial` / `IARTI` with all existing notes, questions, and scoreboard totals (`4058+` answers) intact.
+5. Recheck realistic `exam_attempts`, `exam_states`, and `answers` for subject 1 from the recorded slug change through the production deployment time. Record snapshot lengths, pending/completed status, and counts of new submissions grouped by detail-row count and whether they contribute to the scoreboard. Review aggregate API generation, submission, and state-save logs for the same interval. Keep existing results and scoreboard totals as graded and document any affected record that requires a separately reviewed correction.

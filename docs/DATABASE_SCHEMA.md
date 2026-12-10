@@ -75,16 +75,16 @@ Relations:
 
 ### `subjects`
 
-Top-level academic subject catalog.
+Top-level academic subject catalog. `id` is the stable association key across all dependent tables; rename course units by updating `name` and/or `slug` in place rather than deleting rows (which cascades deletion to dependent tables).
 
-| Column       | Type      | Null | Constraints / Notes          |
-| ------------ | --------- | ---- | ---------------------------- |
-| `id`         | serial    | no   | primary key                  |
-| `name`       | varchar   | no   | subject label                |
-| `slug`       | varchar   | no   | used by exam rule resolution |
-| `year`       | integer   | no   | catalog year                 |
-| `created_at` | timestamp | no   |                              |
-| `updated_at` | timestamp | no   |                              |
+| Column       | Type      | Null | Constraints / Notes                                                            |
+| ------------ | --------- | ---- | ------------------------------------------------------------------------------ |
+| `id`         | serial    | no   | primary key; stable foreign-key identity across questions, notes, and exams    |
+| `name`       | varchar   | no   | official display label                                                         |
+| `slug`       | varchar   | no   | acronym/rule key; normalized in app config (`algav` aliases to `iarti`)        |
+| `year`       | integer   | no   | catalog year                                                                   |
+| `created_at` | timestamp | no   |                                                                                |
+| `updated_at` | timestamp | no   |                                                                                |
 
 Relations:
 
