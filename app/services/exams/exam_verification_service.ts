@@ -164,17 +164,7 @@ export default class ExamVerificationService {
 
       const questionIds = [...questionMap.keys()]
       const optionMap = attempt
-        ? new Map(
-            attempt.snapshot.questions.flatMap((item) =>
-              item.options.map(
-                (option) =>
-                  [
-                    this.toOptionMapKey(item.id, this.normalizeOptionValue(option.order)!),
-                    option.id,
-                  ] as const
-              )
-            )
-          )
+        ? this.getSnapshotOptionMap(attempt.snapshot.questions)
         : await this.getOptionMap(questionIds, trx)
 
       const grading: NonNullable<ExamAttempt['snapshot']['grading']> = []
@@ -185,7 +175,11 @@ export default class ExamVerificationService {
         }
 
         const selectedOption = this.normalizeOptionValue(answerPayload.selected_option)
-        const correctOption = this.getValidatedCorrectOption(question)
+        const correctOption = this.normalizeOptionValue(question.correctOption)
+        if (!correctOption || !optionMap.has(this.toOptionMapKey(question.id, correctOption))) {
+          if (attempt) throw new AttemptConflictError('Attempt has no valid correct option')
+          throw new InvalidExamInputError('A submitted question has no valid correct option')
+        }
 
         let optionId: number | null = null
         if (selectedOption !== null) {
@@ -421,6 +415,22 @@ export default class ExamVerificationService {
     }
   }
 
+  private getSnapshotOptionMap(questions: ExamAttempt['snapshot']['questions']) {
+    const optionMap = new Map<string, number>()
+    for (const question of questions) {
+      for (const option of question.options) {
+        const order = this.normalizeOptionValue(option.order)
+        if (!order || !/^[A-Z0-9]$/.test(order))
+          throw new AttemptConflictError('Attempt contains an invalid option key')
+        const key = this.toOptionMapKey(question.id, order)
+        if (optionMap.has(key))
+          throw new AttemptConflictError('Attempt contains ambiguous option keys')
+        optionMap.set(key, option.id)
+      }
+    }
+    return optionMap
+  }
+
   private toOptionMapKey(questionId: number, optionOrder: string): string {
     return `${questionId}:${optionOrder}`
   }
@@ -432,15 +442,5 @@ export default class ExamVerificationService {
 
     const normalizedValue = value.trim().toUpperCase()
     return normalizedValue.length > 0 ? normalizedValue : null
-  }
-
-  private getValidatedCorrectOption(question: Pick<Question, 'id' | 'correctOption'>): string {
-    const correctOption = this.normalizeOptionValue(question.correctOption)
-
-    if (!correctOption || !/^[A-Z0-9]$/.test(correctOption)) {
-      throw new Error(`Question ${question.id} has no valid correct option configured`)
-    }
-
-    return correctOption
   }
 }

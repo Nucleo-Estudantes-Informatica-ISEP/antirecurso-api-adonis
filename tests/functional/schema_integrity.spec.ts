@@ -99,6 +99,16 @@ test.group('PostgreSQL schema integrity', () => {
           }),
         /options_question_order_unique/
       )
+      for (const order of ['a', '?']) {
+        await assert.rejects(
+          () =>
+            trx.transaction(async (savepoint) => {
+              await savepoint.table('options').insert({ ...option, order })
+            }),
+          /options_order_canonical/
+        )
+      }
+      await trx.table('options').insert({ ...option, order: '0' })
       await trx.from('question_types').where('id', question.question_type_id).delete()
       assert.isNull(await trx.from('questions').where('id', option.question_id).first())
       assert.isNull(await trx.from('options').where('question_id', option.question_id).first())
@@ -208,6 +218,30 @@ test.group('PostgreSQL schema integrity', () => {
           }),
         /events_date_order/
       )
+    })
+  })
+
+  test('a legacy case collision blocks upgrade without rewriting option identities', async ({
+    assert,
+  }) => {
+    await withFixture(async ({ trx, option }) => {
+      await new Integrity(trx, 'schema integrity').execDown()
+      const [{ id: conflictingId }] = await trx
+        .table('options')
+        .insert({ ...option, order: 'a' })
+        .returning('id')
+
+      await assert.rejects(
+        () => trx.transaction((savepoint) => new Integrity(savepoint, 'schema integrity').execUp()),
+        /options_order_canonical/
+      )
+      const preserved = await trx.from('options').where('id', conflictingId).firstOrFail()
+      assert.equal(preserved.order, 'a')
+
+      await trx.from('options').where('id', conflictingId).update({ order: 'B' })
+      await new Integrity(trx, 'schema integrity').execUp()
+      const corrected = await trx.from('options').where('id', conflictingId).firstOrFail()
+      assert.equal(corrected.order, 'B')
     })
   })
 

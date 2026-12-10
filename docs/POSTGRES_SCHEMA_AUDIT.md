@@ -7,9 +7,9 @@ Scope and baseline: [#81](https://github.com/Nucleo-Estudantes-Informatica-ISEP/
 | Area | Finding and decision |
 | --- | --- |
 | Question taxonomy | A question carries both a subject and a subject-scoped type. The subject ID is the direct key for bank queries and subject cascades. A composite foreign key now requires the type to belong to that subject. |
-| Options and answer details | The grader and importers address a choice by question and stored option key. Enforce unique `(question_id, "order")`. A detail's selected option must belong to its question. Deleting the option clears just `option_id`, preserving the detail and its stored grade. Deleting the question or answer still cascades. |
+| Options and answer details | The grader and importers address a choice by question and stored option key. Enforce one ASCII uppercase letter or digit per option key and unique `(question_id, "order")`. This prevents case collisions in the grader’s normalized lookup. A detail's selected option must belong to its question. Deleting the option clears just `option_id`, preserving the detail and its stored grade. Deleting the question or answer still cascades. |
 | Exam-state binding | The previous foreign key checked only owner and attempt UUID. The new key also requires the same subject and mode. An unbound legacy state can still have a null attempt, and deleting an attempt still cascades to its bound state. State revisions must be positive. An attempt can be unfinished with neither replay field or completed with both a request hash and a result object. |
-| Event windows | The API already rejects an end date earlier than the start date. A row check also covers concurrent edits and direct writes. Same-day events remain valid. |
+| Event windows | The API already rejects an end date earlier than the start date. A row check also covers concurrent edits and direct writes. The PATCH endpoint returns its existing 400 error if a concurrent edit causes that check to fail. Same-day events remain valid. |
 | Per-attempt and cumulative scores | `answers.score` is the rounded historical grade. `scores` stores a cumulative total and per-user/subject visibility. The [scoreboard](../app/controllers/subjects_controller.ts) computes averages from answers and uses the score row for visibility. Keep those different semantics and the existing owner/subject uniqueness. Recomputing either from mutable questions would change historical grades. |
 | Snapshots and derived progress | Attempt snapshots and committed results intentionally preserve original content and idempotent replay after bank edits or deletion. Saved-state JSON is versioned, and progress counts are derived when the API saves it. Keep payload shape, answer membership, grading and lifecycle rules in the existing transactional services. A historical answer-detail subject constraint would require duplicating the answer subject or a cross-table trigger on live bank data. The [verification service](../app/services/exams/exam_verification_service.ts) already checks live subjects or grades against the bound snapshot. |
 | Existing uniqueness | Per-answer question details, per-user/subject scores, per-user/note likes, question/user reports, import keys and per-owner/subject/mode state already have unique keys. Subject slugs have alias and normalization rules in [exam configuration](../app/services/exams/exam_config.ts). Decide canonical slug identity and reconcile aliases before enforcing slug uniqueness. A note storage key may have legacy shared references. Keep URL and upload ID for source provenance and storage fallback. |
@@ -17,7 +17,7 @@ Scope and baseline: [#81](https://github.com/Nucleo-Estudantes-Informatica-ISEP/
 
 The three composite foreign keys need unique referenced column sets. The companion keys on `question_types`, `options` and `exam_attempts` provide those targets. Existing primary keys and `exam_attempts(user_id, id)` still enforce their original identities. The stronger foreign keys replace the three previous references.
 
-The current API/importer enforces that a grading key matches an available choice. Applying a reverse foreign key from `questions.correct_option` to `options` would change the existing question-first write flow and option-deletion semantics. Keep the existing application checks. Preserve legacy `random` answer modes and historical scores. Reconcile their meanings before introducing stricter bounds or enumerations.
+The admin update and reviewed importer require the configured grading key to identify a choice. Generation excludes questions whose correct key has no matching choice. Verification checks the live bank for legacy submissions and checks the original choices for ungraded snapshots. Ungraded snapshots with ambiguous or invalid keys or no correct choice return 409 and can be discarded. Completed snapshots still replay their recorded result. Applying a reverse foreign key from `questions.correct_option` to `options` would change question-first writes and option deletion. Preserve legacy `random` answer modes and historical scores. Reconcile their meanings before introducing stricter bounds or enumerations.
 
 ## Query plans
 
@@ -27,6 +27,7 @@ Compared `EXPLAIN (ANALYZE, BUFFERS)` before and after the two migrations on iso
 | --- | --- | --- |
 | Owner exam page, 10 newest, [exams controller](../app/controllers/exams_controller.ts) | Sequential scan and sort, 1,743 buffers | Ordered `answers_owner_history_idx` scan, 13 buffers. The same prefix supports owner deletion and history counts. |
 | Subject and mode scoreboard, 30 entries, [subjects controller](../app/controllers/subjects_controller.ts) | Sequential answers scan, 2,053 buffers overall | Index-only answers scan using `answers_subject_scoreboard_idx`, 326 overall. Grouping and sorting by grade still run on the qualifying rows. |
+| Subject scoreboard across all modes, 30 entries | Sequential answers scan, 2,047 buffers overall | Index-only answers scan using the same subject prefix, 340 overall. |
 | Subject's total submissions, same endpoint | Sequential scan, 1,740 buffers | Index-only scan on the same subject prefix, 33 buffers. |
 | Questions for one subject, [exam generation](../app/services/exams/exam_generation_service.ts) | Sequential scan of 5,100 rows, 68 buffers | Bitmap scan via `questions_subject_idx` for 300 matching rows, 70 buffers. The fixture distributes those rows over most heap pages. The index also covers subject cascades. |
 | Options for ten questions, exam generation and verification preloads | Sequential scan, 170 buffers | Bitmap scan via `options_question_order_unique`, 28 buffers. |
@@ -39,7 +40,7 @@ The existing `scores(user_id, subject_id)` serves point lookups. The sample scor
 
 Both migrations are transactional. The first builds the query indexes, the second validates the constraints and replaces the old foreign keys. Each waits at most five seconds for any lock acquisition. The second migration can hold exclusive table locks while PostgreSQL scans and builds keys. Rehearse on an isolated staging copy with production-like data and write traffic drained. Schedule a maintenance window, confirm a restorable backup, and explicitly authorize production execution. If staging lock duration exceeds the available window, prepare a separate rollout with concurrent index builds and staged validation. The option foreign key uses column-specific `SET NULL` and requires PostgreSQL 15 or newer.
 
-Run the following read-only preflight with the API's configured schema first in the search path and with preceding migrations through `1792100000001` applied. Each data query should return zero rows. The last query should show the three original foreign keys with the expected columns and delete actions. If names differ or a key is missing, reconcile the schema with the migration history before deployment. Review nonempty results with the data owner using source data or backed-up records. Preserve history and ownership until there is evidence for a correction.
+Run the following read-only preflight with the API's configured schema first in the search path and with preceding migrations through `1792100000001` applied. Each data query should return zero rows. The option checks list noncanonical keys and collisions after ASCII case normalization. Reconcile those against reviewed source material, keeping option IDs and historical selections. For a case-only correction with an unambiguous canonical key, update the option key and any affected question grading key together. For collisions, pause for review of the affected choices, snapshots, and recorded selections before changing either key. An already completed snapshot or grade remains historical evidence. The last query should show the three original foreign keys with the expected columns and delete actions. If names differ or a key is missing, reconcile the schema with the migration history before deployment. Review nonempty results with the data owner using source data or backed-up records. Preserve history and ownership until there is evidence for a correction.
 
 ```sql
 SHOW server_version_num;
@@ -49,8 +50,18 @@ SELECT q.id
 FROM questions q LEFT JOIN question_types t ON t.id = q.question_type_id
 WHERE t.subject_id IS DISTINCT FROM q.subject_id;
 
-SELECT question_id, "order", count(*)
-FROM options GROUP BY question_id, "order" HAVING count(*) > 1;
+SELECT id, question_id, "order"
+FROM options WHERE "order" COLLATE "C" !~ '^[A-Z0-9]$';
+
+SELECT question_id, upper("order" COLLATE "C") AS normalized_order, array_agg(id ORDER BY id)
+FROM options GROUP BY question_id, upper("order" COLLATE "C") HAVING count(*) > 1;
+
+SELECT q.id, q.correct_option
+FROM questions q
+WHERE NOT EXISTS (
+  SELECT 1 FROM options o
+  WHERE o.question_id = q.id AND o."order" = upper(q.correct_option COLLATE "C")
+);
 
 SELECT aq.id
 FROM answer_questions aq LEFT JOIN options o ON o.id = aq.option_id

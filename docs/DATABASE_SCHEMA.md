@@ -169,7 +169,7 @@ Relations:
 - many-to-one with `questions`
 - one-to-many with `answer_questions`
 
-Unique `(question_id, "order")`.
+Option keys are canonical ASCII uppercase letters or digits and unique per question.
 
 ### `answers`
 

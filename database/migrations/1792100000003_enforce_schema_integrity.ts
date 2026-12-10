@@ -15,6 +15,7 @@ export default class extends BaseSchema {
     `)
     this.schema.raw(`
       ALTER TABLE options
+        ADD CONSTRAINT options_order_canonical CHECK ("order" COLLATE "C" ~ '^[A-Z0-9]$'),
         ADD CONSTRAINT options_question_order_unique UNIQUE (question_id, "order"),
         ADD CONSTRAINT options_id_question_unique UNIQUE (id, question_id)
     `)
@@ -70,7 +71,8 @@ export default class extends BaseSchema {
     this.schema.raw(`
       ALTER TABLE options
         DROP CONSTRAINT options_id_question_unique,
-        DROP CONSTRAINT options_question_order_unique
+        DROP CONSTRAINT options_question_order_unique,
+        DROP CONSTRAINT options_order_canonical
     `)
     this.schema.raw(`
       ALTER TABLE questions
