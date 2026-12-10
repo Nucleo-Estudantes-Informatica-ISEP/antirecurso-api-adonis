@@ -1,6 +1,6 @@
 # Database Schema Documentation
 
-This document reflects the Lucid migrations in [`database/migrations/`](../database/migrations) and the ORM models in [`app/models/`](../app/models).
+This document reflects the Lucid migrations in [`database/migrations/`](../database/migrations) and the ORM models in [`app/models/`](../app/models). See the [PostgreSQL schema audit](POSTGRES_SCHEMA_AUDIT.md) for query plans, rollout, and preflight checks.
 
 ## Overview
 
@@ -124,7 +124,7 @@ Question bank entries shown in generated exams.
 | `in_plan`          | boolean      | yes  | reviewed curriculum flag; null means unknown                                                              |
 | `ref`              | text         | yes  | retained source/review reference                                                                          |
 | `subject_id`       | integer      | no   | FK -> `subjects.id`, `ON DELETE CASCADE`                                                                  |
-| `question_type_id` | integer      | no   | FK -> `question_types.id`, `ON DELETE CASCADE`                                                            |
+| `question_type_id` | integer      | no   | composite FK with `subject_id` -> `question_types(id, subject_id)`, `ON DELETE CASCADE`                                                            |
 | `created_at`       | timestamp    | no   |                                                                                                           |
 | `updated_at`       | timestamp    | no   |                                                                                                           |
 
@@ -169,6 +169,8 @@ Relations:
 - many-to-one with `questions`
 - one-to-many with `answer_questions`
 
+Option keys are canonical ASCII uppercase letters or digits and unique per question.
+
 ### `answers`
 
 Stores each submitted exam attempt.
@@ -199,7 +201,7 @@ Per-question detail for an exam attempt.
 | `id`          | serial    | no   | primary key                                                     |
 | `answer_id`   | integer   | no   | FK -> `answers.id`, `ON DELETE CASCADE`                         |
 | `question_id` | integer   | no   | FK -> `questions.id`, `ON DELETE CASCADE`                       |
-| `option_id`   | integer   | yes  | FK -> `options.id`, `ON DELETE SET NULL`; null means unanswered |
+| `option_id`   | integer   | yes  | composite FK with `question_id` -> `options(id, question_id)`; deleting the option clears only `option_id` |
 | `is_wrong`    | boolean   | no   | default `true`                                                  |
 | `created_at`  | timestamp | no   |                                                                 |
 | `updated_at`  | timestamp | no   |                                                                 |
@@ -309,7 +311,7 @@ Admin-managed event windows shown in the Antirecurso dashboard.
 | `name`        | varchar   | no   | event title                    |
 | `description` | text      | yes  | optional long-form description |
 | `start_date`  | date      | no   | serialized as `YYYY-MM-DD`     |
-| `end_date`    | date      | no   | serialized as `YYYY-MM-DD`     |
+| `end_date`    | date      | no   | on or after `start_date`; serialized as `YYYY-MM-DD` |
 | `created_at`  | timestamp | no   |                                |
 | `updated_at`  | timestamp | no   |                                |
 
@@ -330,7 +332,7 @@ Immutable stored generation and committed grading/replay data. Client UUIDs are 
 | `created_at` | timestamp | no | |
 | `updated_at` | timestamp | no | |
 
-Unique `(user_id, id)`; owner/result expression index `(user_id, (result->>'id'))`; partial owner index where `result IS NULL`. Generation caps unfinished rows at 20 per owner by atomically evicting the least recently active unfinished rows when needed; explicit owned discard removes unfinished rows, while completed history/replay is retained. New custom snapshots store omitted penalties as `0`; older `null` penalties mean the same effective zero for bound state validation, grading and replay. Bound custom cloud state must match the snapshot count and effective penalty.
+The replay result must be an object and is stored together with its request hash. Unique `(user_id, id)`; owner/result expression index `(user_id, (result->>'id'))`; partial owner index where `result IS NULL`. Generation caps unfinished rows at 20 per owner by atomically evicting the least recently active unfinished rows when needed; explicit owned discard removes unfinished rows, while completed history/replay is retained. New custom snapshots store omitted penalties as `0`; older `null` penalties mean the same effective zero for bound state validation, grading and replay. Bound custom cloud state must match the snapshot count and effective penalty.
 
 ### `exam_states`
 
@@ -344,8 +346,8 @@ Current cloud progress for each owner, subject and mode.
 | `mode` | varchar | no | validated exam mode |
 | `state` | jsonb | no | bounded validated saved progress |
 | `is_completed` | boolean | no | default false |
-| `revision` | integer | no | default 1; incremented on saves |
-| `attempt_id` | uuid | yes | composite FK `(user_id, attempt_id)` -> `exam_attempts(user_id, id)`, `ON DELETE CASCADE` |
+| `revision` | integer | no | positive, default 1; incremented on saves |
+| `attempt_id` | uuid | yes | composite FK `(user_id, attempt_id, subject_id, mode)` -> `exam_attempts(user_id, id, subject_id, mode)`, `ON DELETE CASCADE` |
 | `created_at` | timestamp | yes | ORM fills on creation |
 | `updated_at` | timestamp | yes | ORM updates on save |
 

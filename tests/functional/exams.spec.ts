@@ -99,6 +99,35 @@ test.group('Exams', (group) => {
     assert.lengthOf(res.body(), 10)
   })
 
+  test('generation excludes questions whose correct key has no choice', async ({
+    client,
+    assert,
+  }) => {
+    const malformed = questions[0]
+    await Question.query().where('id', malformed.id).update({ correctOption: 'C' })
+    try {
+      const standard = await client.get(`/exams/generate/${subject.id}`)
+      standard.assertStatus(400)
+      standard.assertBody({
+        message: 'Insufficient questions to generate exam: requested 10, available 9',
+      })
+      const custom = await client
+        .post(`/exams/generate/${subject.id}`)
+        .header('authorization', `Bearer ${userToken}`)
+        .json({ mode: 'custom', n_of_questions: 9, attempt_id: randomUUID() })
+      custom.assertStatus(200)
+      assert.lengthOf(custom.body(), 9)
+      assert.notInclude(
+        custom.body().map((item: { id: number }) => item.id),
+        malformed.id
+      )
+    } finally {
+      await Question.query()
+        .where('id', malformed.id)
+        .update({ correctOption: malformed.correctOption })
+    }
+  })
+
   test('generates signed-in exams through POST', async ({ client, assert }) => {
     const res = await client
       .post(`/exams/generate/${subject.id}`)
@@ -155,6 +184,36 @@ test.group('Exams', (group) => {
     assert.equal(res.body().score, 100)
     assert.equal(res.body().wrong_answers, 0)
     assert.isTrue(res.body().passed)
+  })
+
+  test('legacy verification rejects a missing correct choice without recording a grade', async ({
+    client,
+    assert,
+  }) => {
+    const malformed = questions[0]
+    const before = await Answer.query()
+      .where('subject_id', subject.id)
+      .count('* as total')
+      .firstOrFail()
+    await Question.query().where('id', malformed.id).update({ correctOption: 'C' })
+    try {
+      const result = await client.post('/exams/verify').json({
+        subject_id: subject.id,
+        mode: 'default',
+        answers: questions.map((question) => ({ question_id: question.id, selected_option: 'A' })),
+      })
+      result.assertStatus(400)
+      result.assertBody({ message: 'A submitted question has no valid correct option' })
+      const after = await Answer.query()
+        .where('subject_id', subject.id)
+        .count('* as total')
+        .firstOrFail()
+      assert.equal(after.$extras.total, before.$extras.total)
+    } finally {
+      await Question.query()
+        .where('id', malformed.id)
+        .update({ correctOption: malformed.correctOption })
+    }
   })
 
   test('verify with invalid subject returns 404', async ({ client }) => {
@@ -617,6 +676,29 @@ test.group('Exams', (group) => {
     } finally {
       await Option.create(attrs)
     }
+  })
+
+  test('verification refuses older snapshots with colliding option keys', async ({
+    client,
+    assert,
+  }) => {
+    const attempt = await mobileAttempt(client)
+    const stored = await ExamAttempt.findByOrFail('id', attempt.id)
+    const question = stored.snapshot.questions[0]
+    const option = question.options.find((item) => item.order === 'B')!
+    option.order = 'a'
+    stored.snapshot = { ...stored.snapshot, questions: [...stored.snapshot.questions] }
+    await stored.save()
+
+    const result = await client
+      .post('/exams/verify')
+      .header('authorization', `Bearer ${userToken}`)
+      .json(attempt.verify)
+    result.assertStatus(409)
+    result.assertBody({ message: 'Attempt contains ambiguous option keys' })
+    await stored.refresh()
+    assert.isNull(stored.result)
+    assert.isNull(stored.requestHash)
   })
 
   test('state deletion validates revision and row ID with the same numeric rules as saves', async ({

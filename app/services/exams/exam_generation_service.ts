@@ -254,7 +254,13 @@ export default class ExamGenerationService {
       .preload('options')
       .preload('questionType')
 
-    return questions.filter((question) => question.options.length >= minimumOptions)
+    return questions.filter((question) => {
+      const correctOption = question.correctOption.trim().toUpperCase()
+      return (
+        question.options.length >= minimumOptions &&
+        question.options.some((option) => option.order === correctOption)
+      )
+    })
   }
 
   private async getAnsweredQuestionIds(userId: number, subjectId: number): Promise<Set<number>> {

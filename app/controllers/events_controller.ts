@@ -56,8 +56,9 @@ export default class EventsController {
     const nextStartDate = data.start_date ? DateTime.fromJSDate(data.start_date) : event.startDate
     const nextEndDate = data.end_date ? DateTime.fromJSDate(data.end_date) : event.endDate
 
+    const invalidRange = { message: 'End date must be after or equal to start date' }
     if (nextEndDate < nextStartDate) {
-      return response.badRequest({ message: 'End date must be after or equal to start date' })
+      return response.badRequest(invalidRange)
     }
 
     event.merge({
@@ -72,7 +73,21 @@ export default class EventsController {
       endDate: nextEndDate,
     })
 
-    await event.save()
+    try {
+      await event.save()
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === '23514' &&
+        'constraint' in error &&
+        error.constraint === 'events_date_order'
+      ) {
+        return response.badRequest(invalidRange)
+      }
+      throw error
+    }
 
     return response.ok(this.serialize(event))
   }
