@@ -141,6 +141,7 @@ Verified on **10 December 2026** against the authoritative public ISEP curriculu
 ### Authoritative curriculum sources
 
 - **LEI — Licenciatura em Engenharia Informática (ISEP)**: [`https://www.isep.ipp.pt/Course/Course/26`](https://www.isep.ipp.pt/Course/Course/26) (Registo DGES `R/A-EF 840/2011/AL02`, Processo A3ES `ACEF/2425/0213022`, valid `2025-07-31` to `2031-08-31`; 30 course units).
+- **ALGAV rename and credit transfer**. The ISEP accreditation submission explicitly names the change on [PDF page 7](https://portal.isep.ipp.pt/intranet/info/PublicDocumentDownload.aspx?f=1765269#page=7) and records ALGAV credit transfer to IARTI on [PDF page 126](https://portal.isep.ipp.pt/intranet/info/PublicDocumentDownload.aspx?f=1765269#page=126). The [DGES study plan](https://www.dges.gov.pt/simges/public/www/cursos/18353) lists IARTI in the first semester of year three for 5 ECTS.
 - **MEI — Mestrado em Engenharia Informática (ISEP)**: [`https://www.isep.ipp.pt/Course/Course/87`](https://www.isep.ipp.pt/Course/Course/87) (41 course units across branches/semesters).
 
 ### Production catalogue map (`antirecurso_prod.antirecurso.subjects`, 17 rows)
@@ -187,7 +188,14 @@ Before modifying either database, root-readable (`0600`) CSV snapshots of `antir
 2. **Legacy note titles on `id = 1`**: Notes `#5` (`Resumos de ALGAV`) and `#28` (`Resumos de ALGAV [PDF]`) retain their author-submitted titles (pending owner/SharePoint recovery under `#161`); confirm with the academic owner whether to keep historical titles or update them after recovery.
 3. **Realistic-exam and grade parameters for `iarti`**: `iarti` retains the prior `algav` configuration (`5` questions, `1/4` penalty, `5` minimum options, `exam_weight: 0.5`, `min_grade: 7.5`) until the academic owner confirms whether `Inteligência Artificial` uses different grading/exam parameters.
 4. **Catalogue `year` column semantics**: Stored `subjects.year` values (`2022`/`2023` in production, `2024` in dev) reflect catalogue-entry creation year rather than curricular year (`1.º–3.º Ano`) and were left untouched.
-5. **Production rollout window**: Between the live `slug = 'iarti'` update and promotion of this PR from `dev` to `main`, production falls back cleanly to `DEFAULT_EXAM_RULE` (`10` questions, `0` penalty, `min_grade: 9.5`) for `id = 1` without errors; promoting this PR restores `iarti`'s `5`-question / `1/4`-penalty / `7.5` `min_grade` rules and deterministic `GET /subjects` ordering automatically.
+
+### Production realistic-exam cutover
+
+The production slug changed at **08:17:46 UTC on 10 December 2026**, before the API rollout. Until the new API is deployed, the older API asks for 10 questions with zero penalty and uses the default minimum grade (9.5). A five-answer ALGAV draft submitted to that version can fail count validation.
+
+A read-only PostgreSQL audit at **08:29:17 UTC** found zero realistic attempt snapshots, zero active realistic saved states, one completed realistic saved state from before the rename, and zero realistic submissions for subject 1 since the rename. The production API request log contained 34 completed requests since the rename and no exam generation, submission, or state-save requests at the time of inspection. No persisted scores or exam records required correction at that point. The database audit cannot see progress held only in a browser or mobile client.
+
+The updated API grades owner-scoped 10-question snapshots from the fallback window using the original zero-penalty rule and replays completed results without applying the scoreboard contribution again. Five-question generation and submissions use the restored IARTI rule. Clients with 10-question progress and no attempt ID need to start a new realistic exam after rollout because the API cannot verify which rule generated their questions.
 
 ### Post-deploy production smoke checklist (Issue #163)
 
@@ -197,3 +205,4 @@ After promoting from `dev` to `main`:
 2. Call `GET /exams/generate/1?mode=realistic` and confirm 5 questions are returned.
 3. Call `GET /subjects/1/stats` with an authenticated session and confirm `exam_weight: 0.5` and `min_grade: 7.5`.
 4. Confirm `/exams`, `/notes`, `/scoreboard`, and `/admin/notes` on the web app display `Inteligência Artificial` / `IARTI` with all existing notes, questions, and scoreboard totals (`4058+` answers) intact.
+5. Recheck realistic `exam_attempts`, `exam_states`, and `answers` for subject 1 from the recorded slug change through the production deployment time. Record snapshot lengths, pending/completed status, and counts of new submissions grouped by detail-row count and whether they contribute to the scoreboard. Review aggregate API generation, submission, and state-save logs for the same interval. Keep existing results and scoreboard totals as graded and document any affected record that requires a separately reviewed correction.

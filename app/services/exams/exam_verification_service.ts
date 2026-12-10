@@ -17,6 +17,7 @@ import {
   MAX_SCORE,
   PASSING_SCORE_TOLERANCE,
   getSubjectExamRule,
+  normalizeSubjectSlug,
 } from '#services/exams/exam_config'
 
 export type VerifyExamAnswerInput = {
@@ -47,15 +48,14 @@ type TransactionClient = Awaited<ReturnType<typeof db.transaction>>
 
 export default class ExamVerificationService {
   async verify(input: VerifyExamInput): Promise<VerifyExamResult> {
-    const nOfQuestions = this.resolveQuestionCount(
+    const realisticRule = getSubjectExamRule(input.subject.slug)
+    const configuredCount = this.resolveQuestionCount(
       input.mode,
-      input.subject.slug,
+      realisticRule.n_of_questions,
       input.nOfQuestions
     )
-    this.validateExpectedAnswerCount(input.answers, nOfQuestions)
+    if (!input.attemptId) this.validateExpectedAnswerCount(input.answers, configuredCount)
     this.validateUniqueQuestionAnswers(input.answers)
-
-    const questionScore = MAX_SCORE / nOfQuestions
 
     let correctAnswers = 0
     let nOfNotAnswered = 0
@@ -76,13 +76,27 @@ export default class ExamVerificationService {
             `Stored exam state requires attempt_id; recover it with GET /exams/attempts/${state.attemptId}, or clear the draft with DELETE /exams/state?subject_id=${input.subject.id}&mode=${input.mode} before verifying a new legacy exam`
           )
       }
-      const attempt = input.attemptId
-        ? await ExamAttempt.query({ client: trx })
-            .where('id', input.attemptId)
-            .where('user_id', input.userId!)
-            .forUpdate()
-            .first()
-        : null
+      const attempt =
+        input.attemptId && input.userId !== null
+          ? await ExamAttempt.query({ client: trx })
+              .where('id', input.attemptId)
+              .where('user_id', input.userId)
+              .where('subject_id', input.subject.id)
+              .where('mode', input.mode)
+              .forUpdate()
+              .first()
+          : null
+      if (input.attemptId && !attempt)
+        throw new AttemptConflictError('Attempt unavailable for this identity')
+
+      // The old API generated ten-question IARTI snapshots between the slug change and rollout.
+      const usedFallbackRule =
+        input.mode === 'realistic' &&
+        attempt?.snapshot.questions.length === DEFAULT_EXAM_RULE.n_of_questions &&
+        normalizeSubjectSlug(input.subject.slug) === 'iarti'
+      const nOfQuestions = usedFallbackRule ? DEFAULT_EXAM_RULE.n_of_questions : configuredCount
+      if (attempt) this.validateExpectedAnswerCount(input.answers, nOfQuestions)
+
       const requestPayload = {
         subject: input.subject.id,
         mode: input.mode,
@@ -96,16 +110,7 @@ export default class ExamVerificationService {
           .sort((a, b) => a.id - b.id),
       }
       const requestHash = createHash('sha256').update(JSON.stringify(requestPayload)).digest('hex')
-      if (input.attemptId) {
-        if (
-          input.userId === null ||
-          !attempt ||
-          attempt.userId !== input.userId ||
-          attempt.subjectId !== input.subject.id ||
-          attempt.mode !== input.mode
-        ) {
-          throw new AttemptConflictError('Attempt unavailable for this identity')
-        }
+      if (attempt) {
         if (attempt.result) {
           // Earlier hashes used raw counts/penalties, including null for custom zero penalty.
           const previousHashes = [nOfQuestions, attempt.snapshot.nOfQuestions].map((count) =>
@@ -215,14 +220,14 @@ export default class ExamVerificationService {
       }
 
       const wrongAnswers = Math.max(0, nOfQuestions - nOfNotAnswered - correctAnswers)
-      const rawScore = this.calculateScore({
-        mode: input.mode,
-        subjectSlug: input.subject.slug,
-        correctAnswers,
-        wrongAnswers,
-        questionScore,
-        penalizingFactor: input.penalizingFactor,
-      })
+      const questionScore = MAX_SCORE / nOfQuestions
+      let penalty = 0
+      if (input.mode === 'realistic') {
+        penalty = (usedFallbackRule ? DEFAULT_EXAM_RULE : realisticRule).penalizing_factor
+      } else if (input.mode === 'custom') {
+        penalty = input.penalizingFactor ?? 0
+      }
+      const rawScore = correctAnswers * questionScore - wrongAnswers * questionScore * penalty
 
       const normalizedScore = Number(Math.max(0, rawScore).toFixed(2))
       const persistedScore = Math.round(normalizedScore)
@@ -275,11 +280,11 @@ export default class ExamVerificationService {
 
   private resolveQuestionCount(
     mode: ExamMode,
-    subjectSlug: string,
+    realisticCount: number,
     nOfQuestions: number | null
   ): number {
     if (mode === 'realistic') {
-      return getSubjectExamRule(subjectSlug).n_of_questions
+      return realisticCount
     }
 
     if (mode === 'custom') {
@@ -321,27 +326,6 @@ export default class ExamVerificationService {
         `Invalid answers payload: duplicate question IDs [${[...duplicateQuestionIds].join(', ')}]`
       )
     }
-  }
-
-  private calculateScore(input: {
-    mode: ExamMode
-    subjectSlug: string
-    correctAnswers: number
-    wrongAnswers: number
-    questionScore: number
-    penalizingFactor: number | null
-  }): number {
-    let score = input.correctAnswers * input.questionScore
-
-    if (input.mode === 'realistic') {
-      const penalizingFactor = getSubjectExamRule(input.subjectSlug).penalizing_factor
-      score -= input.wrongAnswers * input.questionScore * penalizingFactor
-    } else if (input.mode === 'custom') {
-      const penalizingFactor = input.penalizingFactor ?? 0
-      score -= input.wrongAnswers * input.questionScore * penalizingFactor
-    }
-
-    return score
   }
 
   private async getQuestionMap(

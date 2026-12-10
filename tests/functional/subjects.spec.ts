@@ -75,7 +75,7 @@ test.group('Subjects in-place course-unit renames', (group) => {
 
     // iarti/algav realistic rule requires 5 questions with at least 5 options each
     questions = await Promise.all(
-      Array.from({ length: 6 }, (_, idx) =>
+      Array.from({ length: 10 }, (_, idx) =>
         Question.create({
           question: `ALGAV rename regression question ${idx + 1} (${suffix})`,
           image: '',
@@ -336,5 +336,72 @@ test.group('Subjects in-place course-unit renames', (group) => {
     statsRes.assertStatus(200)
     assert.equal(statsRes.body().exam_weight, 0.5)
     assert.equal(statsRes.body().min_grade, 7.5)
+  })
+
+  test('grades and replays stored fallback attempts after the iarti rule is enabled', async ({
+    client,
+    assert,
+  }) => {
+    async function generateAttempt(questionCount: number) {
+      const attemptId = randomUUID()
+      const generated = await client
+        .get(`/exams/generate/${renamedSubject.id}?mode=realistic&attempt_id=${attemptId}`)
+        .header('Authorization', `Bearer ${userToken}`)
+      generated.assertStatus(200)
+      const generatedQuestions = generated.body() as { id: number }[]
+      assert.lengthOf(generatedQuestions, questionCount)
+
+      return {
+        subject_id: renamedSubject.id,
+        mode: 'realistic',
+        attempt_id: attemptId,
+        answers: generatedQuestions.map((question, index) => ({
+          question_id: question.id,
+          selected_option: index === 0 ? 'B' : 'A',
+        })),
+      }
+    }
+
+    const verify = (payload: object) =>
+      client.post('/exams/verify').header('Authorization', `Bearer ${userToken}`).json(payload)
+
+    const scoreboard = () =>
+      Score.query().where('subject_id', renamedSubject.id).where('user_id', user.id).firstOrFail()
+
+    const scoreBefore = await scoreboard()
+    renamedSubject.slug = 'algav'
+    await renamedSubject.save()
+    const beforeRename = await generateAttempt(5)
+
+    // An unrecognized slug reproduces the rule used by the API before it knew iarti.
+    renamedSubject.slug = 'unrecognized-iarti'
+    await renamedSubject.save()
+    const completed = await generateAttempt(10)
+    const pending = await generateAttempt(10)
+    const originalResult = await verify(completed)
+    originalResult.assertStatus(200)
+    assert.equal(originalResult.body().score, 90)
+
+    renamedSubject.slug = 'iarti'
+    await renamedSubject.save()
+
+    const replay = await verify(completed)
+    replay.assertStatus(200)
+    assert.deepEqual(replay.body(), originalResult.body())
+
+    const untracked = await verify({ ...pending, attempt_id: undefined })
+    untracked.assertStatus(400)
+
+    const resumed = await verify(pending)
+    resumed.assertStatus(200)
+    assert.equal(resumed.body().score, 90)
+    assert.equal(resumed.body().wrong_answers, 1)
+
+    const legacy = await verify(beforeRename)
+    legacy.assertStatus(200)
+    assert.equal(legacy.body().score, 75)
+
+    const finalScore = await scoreboard()
+    assert.equal(finalScore.score, scoreBefore.score + 90 + 90 + 75)
   })
 })
