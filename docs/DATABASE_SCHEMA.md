@@ -267,11 +267,11 @@ Study materials attached to a subject.
 | ------------- | --------- | ---- | -------------------------------------------- |
 | `id`          | serial    | no   | primary key                                  |
 | `title`       | varchar   | no   | note title                                   |
-| `url`         | text      | yes  | direct URL when content is externally hosted |
+| `url`         | text      | yes  | original external source URL (retained as provenance and fallback when `upload_id` is absent, unpopulated, or storage is unconfigured) |
 | `description` | varchar   | yes  | short description                            |
 | `views`       | integer   | no   | default `0`                                  |
 | `n_pages`     | integer   | yes  | optional page count                          |
-| `upload_id`   | varchar   | yes  | private S3 object identifier                 |
+| `upload_id`   | varchar   | yes  | private S3 object identifier (`distribution/notes/<upload_id>`, preferred by `POST /notes/:id/view` when present in storage) |
 | `user_id`     | integer   | no   | FK -> `users.id`, `ON DELETE CASCADE`        |
 | `subject_id`  | integer   | no   | FK -> `subjects.id`, `ON DELETE CASCADE`     |
 | `created_at`  | timestamp | no   |                                              |
