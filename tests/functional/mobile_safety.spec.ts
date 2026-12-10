@@ -137,6 +137,7 @@ test.group('Mobile account deletion and comment safety', (group) => {
             },
           ],
         }),
+        request_hash: 'a'.repeat(64),
         result: JSON.stringify({
           id: answer.id,
           score: 100,
