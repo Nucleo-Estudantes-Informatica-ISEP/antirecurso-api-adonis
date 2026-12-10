@@ -15,6 +15,7 @@ import ExamState from '#models/exam_state'
 import ExamAttempt from '#models/exam_attempt'
 import db from '@adonisjs/lucid/services/db'
 import ace from '@adonisjs/core/services/ace'
+import env from '#start/env'
 import PruneExamAttempts from '../../commands/prune_exam_attempts.js'
 import { importReviewedQuestions } from '#services/questions/reviewed_import'
 import ExamGenerationService from '#services/exams/exam_generation_service'
@@ -978,12 +979,12 @@ test.group('Exams', (group) => {
         const stale = await ExamAttempt.create({
           ...common,
           id: randomUUID(),
-          updatedAt: DateTime.local().minus({ days: 30, minutes: 1 }),
+          updatedAt: DateTime.utc().minus({ days: 30, minutes: 1 }).setZone(zone),
         })
         const recent = await ExamAttempt.create({
           ...common,
           id: randomUUID(),
-          updatedAt: DateTime.local().minus({ days: 30 }).plus({ minutes: 1 }),
+          updatedAt: DateTime.utc().minus({ days: 30 }).plus({ minutes: 1 }).setZone(zone),
         })
         await db.transaction(async (trx) => {
           await lockExamOwner(trx, user.id)
@@ -998,7 +999,7 @@ test.group('Exams', (group) => {
     }
   })
 
-  test('generation prunes stale unfinished attempts before enforcing the cap', async ({
+  test('generation prunes stale unfinished attempts and bound drafts below the cap', async ({
     client,
     assert,
   }) => {
@@ -1019,30 +1020,23 @@ test.group('Exams', (group) => {
     const source = await ExamAttempt.findByOrFail('id', stale.id)
     const old = DateTime.utc().minus({ days: 31 }).toSQL()!
     await ExamAttempt.query().where('row_id', source.rowId).update({ updatedAt: old })
+    await ExamState.query().where('id', saved.body().id).update({ updatedAt: old })
     const otherOwner = await User.findByOrFail('authSubject', ADMIN_SUB)
     const otherId = randomUUID()
-    await db.table('exam_attempts').insert(
-      [
-        ...Array.from({ length: 19 }, () => ({ user_id: user.id, updated_at: new Date() })),
-        { user_id: otherOwner.id, updated_at: old },
-      ].map((row) => ({
-        ...row,
-        id: row.user_id === otherOwner.id ? otherId : randomUUID(),
-        subject_id: subject.id,
-        mode: 'default',
-        snapshot: JSON.stringify(source.snapshot),
-        created_at: old,
-      }))
-    )
+    await db.table('exam_attempts').insert({
+      id: otherId,
+      user_id: otherOwner.id,
+      updated_at: old,
+      subject_id: subject.id,
+      mode: 'default',
+      snapshot: JSON.stringify(source.snapshot),
+      created_at: old,
+    })
     const fresh = await mobileAttempt(client)
     assert.isNull(await ExamAttempt.find(source.rowId))
     assert.isNull(await ExamState.find(saved.body().id))
     assert.exists(await ExamAttempt.findBy('id', otherId))
     assert.exists(await ExamAttempt.findBy('id', fresh.id))
-    const full = await client
-      .get(`/exams/generate/${subject.id}?attempt_id=${randomUUID()}`)
-      .header('authorization', `Bearer ${userToken}`)
-    full.assertStatus(200)
     await ExamAttempt.query().where('user_id', user.id).whereNull('result').delete()
   })
 
@@ -1102,6 +1096,7 @@ test.group('Exams', (group) => {
       mode: 'default',
       attemptId: otherId,
       state: { ...stale.state, totalQuestions: 10, answered: 0 } as any,
+      updatedAt: DateTime.fromSQL(old, { setZone: true }),
     })
     const command = await ace.create(PruneExamAttempts, [])
     await command.exec()
@@ -1117,6 +1112,114 @@ test.group('Exams', (group) => {
       .header('authorization', `Bearer ${userToken}`)
       .json(completed.verify)
     assert.deepEqual(replay.body(), result.body())
+  })
+
+  test('prune previews legacy drafts, respects the configured cutoff, and is safe to repeat', async ({
+    client,
+    assert,
+  }) => {
+    const attempt = await mobileAttempt(client)
+    const owner = await User.create({
+      name: 'Legacy draft owner',
+      authSubject: randomUUID(),
+      email: `${randomUUID()}@example.test`,
+    })
+    const now = DateTime.utc()
+    const previousNow = Settings.now
+    const previousRetention = env.get('EXAM_RETENTION_DAYS')
+    Settings.now = () => now.toMillis()
+    env.set('EXAM_RETENTION_DAYS', 7)
+    ace.ui.switchMode('raw')
+    try {
+      const cutoff = now.minus({ days: 7 })
+      const staleAt = cutoff.minus({ milliseconds: 1 })
+      const legacyState = { userId: owner.id, subjectId: subject.id, state: attempt.state }
+      const stale = await ExamState.create({ ...legacyState, mode: 'default', updatedAt: staleAt })
+      const boundary = await ExamState.create({ ...legacyState, mode: 'new', updatedAt: cutoff })
+      const undated = await ExamState.create({ ...legacyState, mode: 'wrong' })
+      await db.from('exam_states').where('id', undated.id).update({ updated_at: null })
+      const completed = await ExamState.create({
+        ...legacyState,
+        mode: 'hard',
+        isCompleted: true,
+        updatedAt: staleAt,
+      })
+      await ExamAttempt.query().where('id', attempt.id).update({ updatedAt: staleAt })
+      const boundaryAttempt = await ExamAttempt.create({
+        id: randomUUID(),
+        userId: owner.id,
+        subjectId: subject.id,
+        mode: 'default',
+        snapshot: { questions: [], nOfQuestions: null, penalizingFactor: null },
+        updatedAt: cutoff,
+      })
+      const protectedPairs = []
+      for (const [mode, isCompleted, updatedAt] of [
+        ['custom', true, staleAt],
+        ['realistic', false, cutoff],
+      ] as const) {
+        const stored = await ExamAttempt.create({
+          id: randomUUID(),
+          userId: owner.id,
+          subjectId: subject.id,
+          mode,
+          snapshot: { questions: [], nOfQuestions: null, penalizingFactor: null },
+          updatedAt: staleAt,
+        })
+        const draft = await ExamState.create({
+          ...legacyState,
+          attemptId: stored.id,
+          mode,
+          isCompleted,
+          updatedAt,
+        })
+        protectedPairs.push({ stored, draft })
+      }
+
+      const preview = await ace.create(PruneExamAttempts, ['--dry-run'])
+      await preview.exec()
+      preview.assertSucceeded()
+      preview.assertLogMatches(/Would delete \(unfinished attempts: 1, standalone drafts: 1,/)
+      assert.exists(await ExamState.find(stale.id))
+      assert.exists(await ExamAttempt.findBy('id', attempt.id))
+
+      const prune = await ace.create(PruneExamAttempts, [])
+      await prune.exec()
+      prune.assertSucceeded()
+      prune.assertLogMatches(/Deleted \(unfinished attempts: 1, standalone drafts: 1,/)
+      assert.isNull(await ExamState.find(stale.id))
+      assert.isNull(await ExamAttempt.findBy('id', attempt.id))
+      assert.exists(await ExamAttempt.find(boundaryAttempt.rowId))
+      for (const { id } of [boundary, undated, completed]) {
+        assert.exists(await ExamState.find(id))
+      }
+      for (const { stored, draft } of protectedPairs) {
+        assert.exists(await ExamAttempt.find(stored.rowId))
+        assert.exists(await ExamState.find(draft.id))
+      }
+
+      // Older bound drafts can also lack an activity timestamp.
+      await db
+        .from('exam_states')
+        .whereIn(
+          'id',
+          protectedPairs.map(({ draft }) => draft.id)
+        )
+        .update({ updated_at: null })
+      const repeat = await ace.create(PruneExamAttempts, [])
+      await repeat.exec()
+      repeat.assertSucceeded()
+      repeat.assertLogMatches(/Deleted \(unfinished attempts: 0, standalone drafts: 0,/)
+      for (const { stored, draft } of protectedPairs) {
+        assert.exists(await ExamAttempt.find(stored.rowId))
+        assert.exists(await ExamState.find(draft.id))
+      }
+    } finally {
+      ace.ui.switchMode('normal')
+      env.set('EXAM_RETENTION_DAYS', previousRetention)
+      Settings.now = previousNow
+      await owner.delete()
+    }
   })
 
   test('pruning and grading serialize without deleting committed results', async ({

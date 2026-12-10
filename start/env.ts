@@ -25,6 +25,14 @@ export default await Env.create(new URL('../', import.meta.url), {
   */
   SESSION_DRIVER: Env.schema.enum(['cookie', 'memory'] as const),
 
+  EXAM_RETENTION_DAYS: (key, value) => {
+    const days = Env.schema.number.optional()(key, value) ?? 30
+    if (!Number.isSafeInteger(days) || days < 1) {
+      throw new Error(`"${key}" must be a positive whole number of days`)
+    }
+    return days
+  },
+
   /*
   |----------------------------------------------------------
   | Variables for configuring database connection

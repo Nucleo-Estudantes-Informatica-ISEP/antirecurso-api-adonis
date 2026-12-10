@@ -417,7 +417,7 @@ Migration `1791792000000_index_exam_attempt_recovery.ts` indexes `exam_states.at
 
 Migration `1791936000000_scope_exam_attempts_to_owner.ts` adds an internal `row_id` serial primary key, makes `user_id` non-null, and replaces global UUID uniqueness with `(user_id, id)`. Lucid updates use `row_id`; external APIs retain the client UUID scoped to authenticated owner. `exam_states(user_id, attempt_id)` references the same owner/UUID pair with cascade deletion. A partial owner index on `result IS NULL` supports the cap. Owner caps count only unfinished rows and serialize on the user row, alongside verification/account deletion.
 
-This migration preserves owned snapshots and state associations. It intentionally fails transactionally if pre-existing anonymous snapshots or cross-owner state references need operator reconciliation; it does not delete or invent ownership. Rollback to global UUID uniqueness intentionally fails transactionally when duplicate UUIDs across owners exist; reconcile them and dependent state references first. Owners can discard unfinished attempts, including those invalidated by canonical deletion. Generation prunes only the caller’s unfinished attempts inactive for 30 days; the daily command below also cleans inactive owners. Completed history is retained. Broader legacy-state retention remains #83; migration preflight never deletes data.
+This migration preserves owned snapshots and state associations. It intentionally fails transactionally if pre-existing anonymous snapshots or cross-owner state references need operator reconciliation; it does not delete or invent ownership. Rollback to global UUID uniqueness intentionally fails transactionally when duplicate UUIDs across owners exist; reconcile them and dependent state references first. Owners can discard unfinished attempts, including those invalidated by canonical deletion. Generation prunes stale unfinished attempts for the caller. The [scheduled cleanup](#scheduled-exam-cleanup) also expires standalone drafts across owners. The migration preflight never deletes data.
 
 ### Migration deployment constraints
 
@@ -465,23 +465,37 @@ deletion follows the same owner-first order. Transactions touching these resourc
 keep that order; unrelated ownership reads do not require this mutex. Advisory locks
 would add a second protocol while deletion and FK protection still need the user row.
 
-Schedule `node ace exams:prune-attempts` daily in the deployment scheduler, using the
-normal runtime DB role/environment. It visits stale owners in batches of 100 and
-locks one owner per transaction before deleting only unfinished rows whose `updated_at`
-is older than 30 days. PostgreSQL stores these timestamps as `timestamp with time zone`
-(`timestamptz`); the cutoff retains its offset, so local and UTC timestamps compare
-as instants even outside UTC. Successful bound cloud saves refresh this timestamp. Completed
-results and their grading are never purged. Cascades remove only drafts bound to deleted
-attempts; other drafts remain. Run once after migrations during rollout, then verify
-that stale unfinished counts fall and completed counts remain unchanged. Generation
-performs the same cleanup for its own owner, then evicts enough least recently active
+Generation uses the [retention cutoff](#scheduled-exam-cleanup) for its own unfinished
+attempts, then evicts enough least recently active
 unfinished rows to leave room under the 20-row cap (ordered by `updated_at`, then
 `row_id`). Eviction and insertion share one owner-locked transaction; failed generation
 rolls back eviction. Only linked drafts cascade; other owners and completed results
 remain intact. Missing client discard calls cannot lock out generation, even when
 all 20 attempts are recent. Unsynced local progress cannot extend
-server retention; expired recovery returns 404 and verification returns 409. Scheduler
-installation and production cleanup are deployment actions, not performed by this PR.
+server retention; expired recovery returns 404 and verification returns 409.
+
+### Scheduled exam cleanup
+
+Set `EXAM_RETENTION_DAYS` to a positive integer in both the API and scheduler environment.
+The default is 30. Each run uses a single UTC cutoff and expires only rows with
+`updated_at` strictly before it. Rows at the cutoff or with no timestamp are retained.
+Standalone drafts must have `is_completed = false` and no `attempt_id`. Stored attempts
+must have no result, and every bound draft must also be stale and incomplete before the
+foreign key can cascade its deletion. Successful bound cloud saves refresh activity.
+Completed snapshots, completed states, and answer history are retained.
+
+After migrations, use the deployed API image and normal runtime database role and
+environment. Run `node ace exams:prune-attempts --dry-run` first to review eligible counts
+against staging data, then schedule `node ace exams:prune-attempts` daily in the external
+scheduler. In Compose, run the command in the API service container so it inherits the
+same retention and database settings. Capture the output and alert on a nonzero exit.
+
+Dry run performs reads only and reports counts of eligible attempts and standalone drafts.
+Bound drafts are included in the attempt's cascade and are not counted separately. Actual
+runs visit owners in batches of 100, lock one owner per transaction, and recheck the
+same conditions under the lock. Activity between a preview and a later run can change
+counts. After the first deletion run, confirm that eligible counts fall, completed history
+remains, and a repeat removes zero rows if no more have crossed the cutoff.
 
 ### Completed-attempt storage budget
 
