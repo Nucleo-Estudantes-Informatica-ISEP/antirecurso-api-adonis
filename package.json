@@ -46,10 +46,10 @@
     "@poppinss/ts-exec": "^1.5.2",
     "@types/luxon": "^3.7.6",
     "@types/node": "^25.9.13",
-    "eslint": "^10.16.0",
+    "eslint": "^10.17.0",
     "hot-hook": "^1.1.0",
     "pino-pretty": "^13.2.0",
-    "prettier": "^3.10.2",
+    "prettier": "^3.10.3",
     "typescript": "~6.0.3",
     "youch": "^4.1.1"
   },
